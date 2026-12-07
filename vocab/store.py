@@ -104,39 +104,26 @@ def build_apple_db(force: bool = False, log=print) -> None:
         );
         """
     )
+    used = {}
     for src, name in SOURCES.items():
-        bundle = apple_dict.find_bundle(name)
-        if apple_dict.is_backup(bundle):
-            log(f"  NOTE: macOS no longer exposes {name}; using the saved copy at {bundle.path}")
+        candidates = apple_dict.bundles(name)
+        if not candidates:
+            apple_dict.find_bundle(name)  # raises the "could not find" error
+        for bundle in candidates:
+            try:
+                n = _load_source(con, src, name, bundle, log)
+                break
+            except Exception as e:  # damaged file: undo its rows, try the next copy
+                log(f"\n  WARNING: could not read {bundle.path} ({type(e).__name__}: {e})")
+                con.execute("DELETE FROM entries WHERE source = ?", (src,))
+                con.execute("DELETE FROM thes_syns" if src == "thes" else "DELETE FROM forms")
         else:
-            copy = apple_dict.snapshot(bundle)
-            if copy:
-                log(f"  Saved a private copy of {name} v{bundle.version} → {copy.relative_to(ROOT)}")
-        t0 = time.time()
-        n = 0
-        batch, forms, syns = [], [], set()
-        for e in apple_dict.iter_entries(bundle.body):
-            batch.append((src, e.apple_id, e.title, e.xml))
-            if src == "noad":
-                forms += [(f, fold(f), e.title, k, sid) for f, k, sid in entry_forms(e.xml)]
-            else:
-                # Reverse index: words that have no thesaurus entry of their
-                # own still appear as synonyms of other headwords.
-                syns.update((fold(w), e.title, e.apple_id) for w in _SYN_RE.findall(e.xml))
-            n += 1
-            if len(batch) >= 5000:
-                con.executemany("INSERT INTO entries VALUES (?,?,?,?)", batch)
-                con.executemany("INSERT INTO forms VALUES (?,?,?,?,?)", forms)
-                batch, forms = [], []
-                log(f"\r  {name}: {n:,} entries", end="", flush=True)
-        con.executemany("INSERT INTO entries VALUES (?,?,?,?)", batch)
-        con.executemany("INSERT INTO forms VALUES (?,?,?,?,?)", forms)
-        con.executemany("INSERT INTO thes_syns VALUES (?,?,?)", sorted(syns))
-        log(f"\r  {name}: {n:,} entries ({time.time() - t0:.0f}s) — v{bundle.version}")
-        con.executemany(
-            "INSERT INTO meta VALUES (?,?)",
-            [(f"{src}_version", bundle.version), (f"{src}_path", str(bundle.path)), (f"{src}_count", str(n))],
-        )
+            con.close()
+            tmp.unlink(missing_ok=True)
+            raise RuntimeError(f"No readable copy of {name}; {APPLE_DB.name} was left as it was.")
+        if apple_dict.is_backup(bundle):
+            log(f"  NOTE: using the saved copy of {name} at {bundle.path}")
+        used[src] = (bundle, n)
     con.execute("INSERT INTO meta VALUES ('built_at', ?)", (_now(),))
     con.execute("INSERT INTO meta VALUES ('schema', ?)", (SCHEMA_VERSION,))
     con.executescript(
@@ -150,7 +137,47 @@ def build_apple_db(force: bool = False, log=print) -> None:
     con.commit()
     con.close()
     tmp.replace(APPLE_DB)
-    log(f"Wrote {APPLE_DB.relative_to(ROOT)} ({APPLE_DB.stat().st_size / 1e6:.0f} MB)")
+    log(f"Wrote {APPLE_DB.name} ({APPLE_DB.stat().st_size / 1e6:.0f} MB)")
+
+    # Every entry read cleanly, so these copies are good: make them the backup.
+    for bundle, n in used.values():
+        try:
+            if done := apple_dict.save_backup(bundle, n):
+                log(f"  Backup of {bundle.name}: {done}")
+        except Exception as e:
+            log(f"  WARNING: backup of {bundle.name} not updated, the old one is kept ({e})")
+
+
+def _load_source(con, src: str, name: str, bundle, log) -> int:
+    """Read one dictionary into the new database; returns its entry count."""
+    t0 = time.time()
+    n = 0
+    batch, forms, syns = [], [], set()
+    for e in apple_dict.iter_entries(bundle.body):
+        batch.append((src, e.apple_id, e.title, e.xml))
+        if src == "noad":
+            forms += [(f, fold(f), e.title, k, sid) for f, k, sid in entry_forms(e.xml)]
+        else:
+            # Reverse index: words that have no thesaurus entry of their
+            # own still appear as synonyms of other headwords.
+            syns.update((fold(w), e.title, e.apple_id) for w in _SYN_RE.findall(e.xml))
+        n += 1
+        if len(batch) >= 5000:
+            con.executemany("INSERT INTO entries VALUES (?,?,?,?)", batch)
+            con.executemany("INSERT INTO forms VALUES (?,?,?,?,?)", forms)
+            batch, forms = [], []
+            log(f"\r  {name}: {n:,} entries", end="", flush=True)
+    if not n:
+        raise ValueError("no entries")
+    con.executemany("INSERT INTO entries VALUES (?,?,?,?)", batch)
+    con.executemany("INSERT INTO forms VALUES (?,?,?,?,?)", forms)
+    con.executemany("INSERT INTO thes_syns VALUES (?,?,?)", sorted(syns))
+    log(f"\r  {name}: {n:,} entries ({time.time() - t0:.0f}s) — v{bundle.version}")
+    con.executemany(
+        "INSERT INTO meta VALUES (?,?)",
+        [(f"{src}_version", bundle.version), (f"{src}_path", str(bundle.path)), (f"{src}_count", str(n))],
+    )
+    return n
 
 
 # Synonym text inside <span class="syn ...">word<...>; text up to the first tag.

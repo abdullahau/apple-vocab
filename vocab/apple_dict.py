@@ -23,10 +23,11 @@ with no cache.
 
 from __future__ import annotations
 
+import filecmp
 import glob
 import plistlib
-import shutil
 import re
+import shutil
 import struct
 import zlib
 from dataclasses import dataclass
@@ -41,8 +42,9 @@ ASSET_ROOTS = [
     "/Library/Dictionaries",
 ]
 
-# Private, git-ignored copies of the bundles, one folder per version, used if
-# a future macOS hides or removes them: data/dictionaries/<version>/<name>.dictionary
+# Private, git-ignored copy of each bundle, used if a future macOS hides,
+# removes or damages it: data/dictionaries/<version>/<name>.dictionary.
+# Only the newest version that read cleanly is kept (see save_backup).
 BACKUP_ROOT = Path(__file__).resolve().parent.parent / "data" / "dictionaries"
 
 DICTIONARY_NAME = "New Oxford American Dictionary"
@@ -87,45 +89,78 @@ def _backup_bundles(name: str) -> list[Path]:
     return [Path(h) for h in hits if (Path(h) / "Contents/Resources/Body.data").is_file()]
 
 
+def bundles(name: str) -> list[DictionaryBundle]:
+    """Every readable copy of a dictionary, best first: this Mac's own
+    (newest first; asset hashes change with OS updates, so we glob instead of
+    hard-coding the path), then the private backup in data/dictionaries/."""
+    system = sorted(_system_bundles(name), key=lambda p: p.stat().st_mtime, reverse=True)
+    return [DictionaryBundle(name, p) for p in system + _backup_bundles(name)]
+
+
 def find_bundle(name: str) -> DictionaryBundle:
-    """Locate a dictionary by display name. Asset hashes change with OS updates,
-    so we glob instead of hard-coding the path. Falls back to the private copy
-    in data/dictionaries/ if macOS no longer exposes the bundle."""
-    hits = _system_bundles(name) or _backup_bundles(name)
+    hits = bundles(name)
     if not hits:
         raise FileNotFoundError(
             f"Could not find '{name}.dictionary' on this Mac or in {BACKUP_ROOT}. "
             "Open Dictionary.app once (Settings → enable it) so macOS downloads it."
         )
-    # Prefer the most recently modified copy if several versions exist.
-    hits.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-    return DictionaryBundle(name, hits[0])
+    return hits[0]
 
 
 def is_backup(bundle: DictionaryBundle) -> bool:
     return BACKUP_ROOT in bundle.path.parents
 
 
-def snapshot(bundle: DictionaryBundle) -> Path | None:
-    """Copy a system bundle into data/dictionaries/<version>/ unless that
-    version is already saved. Returns the new copy's path, or None."""
+def save_backup(bundle: DictionaryBundle, entries: int) -> str:
+    """Keep exactly one backup of this dictionary: `bundle`, which the caller
+    has just read in full (`entries` entries) without an error.
+
+    The new copy must match the original byte for byte and yield the same
+    number of entries before the old backup is deleted; if anything fails, the
+    old backup stays and the error is raised. Returns what happened."""
     if is_backup(bundle):
-        return None
+        return ""
     dest = BACKUP_ROOT / bundle.version / bundle.path.name
-    if (dest / "Contents/Resources/Body.data").is_file():
-        return None
-    tmp = dest.with_name(dest.name + ".partial")
-    shutil.rmtree(tmp, ignore_errors=True)
-    # Contents only: system assets carry flags/ACLs we may not copy (EPERM).
-    for src in bundle.path.rglob("*"):
-        target = tmp / src.relative_to(bundle.path)
-        if src.is_dir():
-            target.mkdir(parents=True, exist_ok=True)
-        elif src.is_file():
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, target)
-    tmp.rename(dest)
-    return dest
+    others = [p for p in _backup_bundles(bundle.name) if p != dest]
+    current = (dest / "Contents/Resources/Body.data").is_file() and filecmp.cmp(
+        bundle.body, dest / "Contents/Resources/Body.data", shallow=False)
+    if current and not others:
+        return ""
+
+    if not current:
+        tmp = dest.with_name(dest.name + ".partial")
+        shutil.rmtree(tmp, ignore_errors=True)
+        try:
+            # Contents only: system assets carry flags/ACLs we may not copy (EPERM).
+            for src in bundle.path.rglob("*"):
+                target = tmp / src.relative_to(bundle.path)
+                if src.is_dir():
+                    target.mkdir(parents=True, exist_ok=True)
+                elif src.is_file():
+                    target.parent.mkdir(parents=True, exist_ok=True)
+                    shutil.copyfile(src, target)
+            copy = DictionaryBundle(bundle.name, tmp)
+            if not filecmp.cmp(bundle.body, copy.body, shallow=False):
+                raise RuntimeError("the copied Body.data differs from the original")
+            if bundle.css.is_file() and not copy.css.is_file():
+                raise RuntimeError("the stylesheet was not copied")
+            got = sum(1 for _ in iter_entries(copy.body))
+            if got != entries:
+                raise RuntimeError(f"the copy has {got:,} entries, expected {entries:,}")
+        except BaseException:
+            shutil.rmtree(tmp, ignore_errors=True)
+            raise
+        shutil.rmtree(dest, ignore_errors=True)
+        tmp.rename(dest)
+
+    for old in others:  # only now that the new copy is in place
+        shutil.rmtree(old, ignore_errors=True)
+        try:
+            old.parent.rmdir()  # the version folder, if now empty
+        except OSError:
+            pass
+    replaced = ", ".join(f"v{p.parent.name}" for p in others)
+    return f"v{bundle.version} saved" + (f", replacing {replaced}" if replaced else "")
 
 
 @dataclass(frozen=True)

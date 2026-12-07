@@ -116,10 +116,15 @@ definition with the word masked, and a hint such as `m____ v______ (5, 7)`.
 `forms` lookup index, and a reverse synonym index. `vocab` checks the dictionary
 versions on every run and rebuilds (~15 s) after a macOS update.
 
-**Private backup.** Each new dictionary version is also copied, whole, to
-`data/dictionaries/<version>/` (45 MB). If a future macOS hides or removes the
-bundles, `vocab` falls back to the newest saved copy automatically. These files
-are Oxford's licensed content: they are git-ignored, so keep it that way.
+`apple.db` is a disposable cache: delete it and the next run rebuilds it.
+
+**Private backup.** `data/dictionaries/<version>/` (45 MB) keeps one copy of
+each dictionary: the newest version that read cleanly. After a rebuild, the
+new version is copied there and checked (identical bytes, same entry count)
+before the older backup is deleted; if the check fails, the old backup stays.
+If a future macOS hides, removes or damages the bundles, `vocab` reads the
+backup instead. These files are Oxford's licensed content: they are
+git-ignored, so keep it that way.
 
 `vocab/apple_dict.py` documents the `Body.data` format: length-prefixed zlib
 blocks of length-prefixed XML entries, read exactly with no byte-scanning.
