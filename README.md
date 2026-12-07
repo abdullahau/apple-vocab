@@ -6,10 +6,10 @@ and thesaurus built into macOS: the **New Oxford American Dictionary** and the
 your iPhone with spaced repetition.
 
 ```
-Apple Notes "Dictionary"  ─┐
-word list (.md, Logseq)  ─┼─▶ data/personal.db ─┐
-vocab add …               ─┘                     ├─▶ export/Vocabulary.apkg ─▶ Anki (iPhone)
-macOS dictionaries ──▶ data/apple.db ────────────┘
+Apple Notes "Dictionary" ─┐
+word list (.md / .txt)   ─┼─▶ data/personal.db ─┐
+vocab add …              ─┘                     ├─▶ export/Vocabulary.apkg ─▶ Anki (iPhone)
+macOS dictionaries ──▶ data/apple.db ───────────┘
 ```
 
 ## Capture → review, hands-free
@@ -49,8 +49,37 @@ uv run vocab export --reverse    # or: export/Vocabulary.apkg to import by hand
 Notes have stable IDs, so pushing or re-importing updates existing cards and
 **keeps your review history**; only new words appear as new cards.
 
-Other commands: `vocab add WORD…`, `vocab add -p some phrase`, `vocab show WORD`,
-`vocab list [--unresolved]`, `vocab preview` (renders every card to `export/preview.html`).
+### Adding words by hand
+
+Type words straight in. Each argument is one word; `-p` joins all of them
+into a single phrase. Add a note after ` - ` and it shows on the card under
+"You saved".
+
+```bash
+uv run vocab add sanguine laconic obdurate
+uv run vocab add -p "modus vivendi"
+uv run vocab add "verisimilitude - from the Le Carré novel"
+```
+
+### Importing a word list
+
+Any text or Markdown file with one word or phrase per line. Bullets (`- `,
+`* `, `+ `), indentation, `#` headings and `key:: value` property lines are
+ignored, so an outline exported from a notes app works as is. Words already in
+your list are merged, not duplicated, so re-importing the same file is safe.
+
+```bash
+uv run vocab import-md ~/Documents/words.md      # -v also lists each new word and what it matched
+```
+
+Both commands only save to `data/personal.db` and print what matched Apple's
+dictionary and what didn't. The cards reach Anki on the next daily run, or right
+away with `uv run vocab push`. Words Apple doesn't know show up in
+`uv run vocab list --unresolved`; give them your own definition with
+`uv run vocab define TERM "definition" [--pos noun] [--example "…"]`.
+
+Other commands: `vocab show WORD` (a card in the terminal), `vocab list`,
+`vocab preview` (renders every card to `export/preview.html`).
 
 ## How words are matched
 

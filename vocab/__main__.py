@@ -59,7 +59,7 @@ def _read_list(path: Path) -> list[str]:
         if line.startswith(("- ", "* ", "+ ")):
             line = line[2:]
         line = line.strip()
-        # Skip headings and Logseq block properties ("id:: 6907b274-…").
+        # Skip headings and outliner block properties ("id:: 6907b274-…").
         if line and not line.startswith("#") and not re.match(r"^[\w-]+::", line):
             items.append(line)
     return items
