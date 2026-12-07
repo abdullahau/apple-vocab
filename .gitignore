@@ -1,0 +1,25 @@
+# Python-generated files
+__pycache__/
+*.py[oc]
+build/
+dist/
+wheels/
+*.egg-info
+
+# Virtual environments
+.venv
+
+# Rebuildable from this Mac's dictionaries (`uv run vocab build`)
+data/apple.db
+data/*.building
+cache_*.pkl
+# Generated
+export/
+data/notes_backup/
+.DS_Store
+# Private copies of Apple's dictionary bundles (licensed content, never publish)
+data/dictionaries/
+
+# Personal data: your word list (kept in Logseq) and the words database
+Personal Dictionary.md
+data/personal.db

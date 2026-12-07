@@ -1,0 +1,22 @@
+[project]
+name = "apple-vocab"
+version = "0.1.0"
+description = "Turn your personal word list into Anki flashcards using the Oxford dictionary and thesaurus built into macOS."
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = [
+    "genanki>=0.13.1",
+    "lxml>=6.0.2",
+    "pyobjc-framework-coreservices>=13.1",
+]
+
+[project.scripts]
+vocab = "vocab.__main__:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<0.20"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "vocab"
+module-root = ""
