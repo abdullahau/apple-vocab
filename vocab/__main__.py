@@ -18,6 +18,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import re
 import sys
 from pathlib import Path
@@ -109,8 +110,12 @@ def _save_and_clear_note(note, title, lines, resolver):
     with store.personal_connect() as p:
         results = store.add_words(p, resolver, lines, "notes")
     with store.personal_connect() as p:
-        defined = {r["term"] for r in p.execute("SELECT term FROM words WHERE custom_def <> ''")}
-    unresolved = {r.term for r in results if not r.res.title and r.term not in defined}
+        # Compare folded (case, accents, hyphens ignored), like word resolution,
+        # so "Didact" or "arriere garde" count as the defined "didact", "arrière-garde".
+        defined = set()
+        for r in p.execute("SELECT term, forms FROM words WHERE custom_def <> ''"):
+            defined |= {store.fold(f) for f in [r["term"], *json.loads(r["forms"])]}
+    unresolved = {r.term for r in results if not r.res.title and store.fold(r.term) not in defined}
     keep = [ln for ln in lines if store.split_note(ln)[0] in unresolved]
     if len(keep) == len(lines):
         print(f"Nothing to clear; {len(keep)} unresolved lines stay in the note.")
